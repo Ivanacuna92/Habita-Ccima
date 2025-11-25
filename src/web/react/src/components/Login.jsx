@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { login } from '../services/api';
+import logo from '../assets/logo-habitta.svg';
 
 function Login({ onLoginSuccess }) {
   const [formData, setFormData] = useState({
@@ -36,11 +37,9 @@ function Login({ onLoginSuccess }) {
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-md w-full space-y-8">
-        <div>
-          <h2 className="mt-6 text-center text-3xl font-extrabold text-navetec-primary">
-            CCIMA WhatsApp
-          </h2>
-          <p className="mt-2 text-center text-sm text-gray-600">
+        <div className="text-center">
+          <img src={logo} alt="Habitta" className="h-16 mx-auto" />
+          <p className="mt-4 text-sm text-gray-600">
             Panel de gestión de conversaciones
           </p>
         </div>
@@ -108,7 +107,7 @@ function Login({ onLoginSuccess }) {
 
           <div className="text-xs text-gray-500 text-center mt-4">
             <strong>Usuarios por defecto:</strong><br />
-            <strong>Admin:</strong> admin@ccima.com / ccima*2025<br />
+            <strong>Admin:</strong> admin@habita.com / habita*2025<br />
           </div>
         </form>
       </div>

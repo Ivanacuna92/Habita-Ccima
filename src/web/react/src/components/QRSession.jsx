@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
+import logo from '../assets/logo-habitta.svg';
 
 function QRSession() {
   const [qrData, setQrData] = useState(null);
@@ -112,9 +113,7 @@ function QRSession() {
     <div className="p-8 max-w-full overflow-auto flex items-center justify-center min-h-[calc(100vh-80px)]">
       <div className="bg-white rounded-lg shadow-sm p-8 border-t-4 border-t-navetec-accent-red max-w-md w-full">
         <div className="mb-8 text-center">
-          <h1 className="text-3xl font-bold mb-2 text-navetec-primary">
-            CCIMA WhatsApp
-          </h1>
+          <img src={logo} alt="Habitta" className="h-12 mx-auto mb-4" />
           <p className="text-sm text-gray-600">
             Escanea el código QR para conectar
           </p>

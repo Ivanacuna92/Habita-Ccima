@@ -1,11 +1,11 @@
 import React from 'react';
-import logo from '../assets/logo.png';
+import logo from '../assets/logo-habitta.svg';
 
 function Header({ currentView, onViewChange, user, onLogout }) {
   return (
     <header className="bg-white border-b-2 border-navetec-accent-red px-8 py-4">
       <div className="flex justify-between items-center">
-        <img src={logo} alt="CCIMA" className="h-12" />
+        <img src={logo} alt="Habitta" className="h-8" />
         <nav className="flex gap-1">
           {user?.role === 'admin' && (
             <>
