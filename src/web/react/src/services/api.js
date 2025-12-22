@@ -354,3 +354,68 @@ export async function deleteXLSX(filename) {
 
   return response.json();
 }
+
+// ===== FUNCIONES DE GESTIÓN DE VIDEOS =====
+
+export async function uploadVideo(formData) {
+  const response = await fetch(`${API_BASE}/videos/upload`, {
+    method: 'POST',
+    credentials: 'include',
+    body: formData
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json();
+    const error = new Error(errorData.error || 'Error al cargar video');
+    error.response = { data: errorData };
+    throw error;
+  }
+
+  return response.json();
+}
+
+export async function getUploadedVideos() {
+  const response = await fetchWithCredentials(`${API_BASE}/videos/list`);
+
+  if (!response.ok) {
+    throw new Error('Error al obtener videos');
+  }
+
+  return response.json();
+}
+
+export async function deleteVideo(filename) {
+  const response = await fetchWithCredentials(`${API_BASE}/videos/delete/${filename}`, {
+    method: 'DELETE'
+  });
+
+  if (!response.ok) {
+    throw new Error('Error al eliminar video');
+  }
+
+  return response.json();
+}
+
+export async function getVideoQueueStatus() {
+  const response = await fetchWithCredentials(`${API_BASE}/videos/queue`);
+
+  if (!response.ok) {
+    throw new Error('Error al obtener estado de cola');
+  }
+
+  return response.json();
+}
+
+export async function sendVideoToPhone(phone, filename, caption) {
+  const response = await fetchWithCredentials(`${API_BASE}/videos/send`, {
+    method: 'POST',
+    body: JSON.stringify({ phone, filename, caption })
+  });
+
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.error || 'Error al enviar video');
+  }
+
+  return response.json();
+}

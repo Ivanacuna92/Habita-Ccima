@@ -29,6 +29,16 @@ function Header({ currentView, onViewChange, user, onLogout }) {
               >
                 Gestión Clientes
               </button>
+              <button
+                className={`px-8 py-2 rounded-md font-medium transition-all ${
+                  currentView === 'videos'
+                    ? 'bg-navetec-primary text-white'
+                    : 'text-gray-600 hover:text-navetec-primary'
+                }`}
+                onClick={() => onViewChange('videos')}
+              >
+                Videos
+              </button>
             </>
           )}
           <button

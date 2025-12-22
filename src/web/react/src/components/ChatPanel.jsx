@@ -307,32 +307,57 @@ function ChatPanel({ contact, onUpdateContact }) {
                    msg.type === 'BOT' ? 'BOT' : 'SISTEMA'}
                 </div>
                 <div className="text-sm">
-                  {isClient || isHumanOrBot ? (
-                    <ReactMarkdown 
-                      remarkPlugins={[remarkGfm]}
-                      components={{
-                        p: ({children}) => <p className="mb-2 last:mb-0">{children}</p>,
-                        ul: ({children}) => <ul className="list-disc pl-4 mb-2">{children}</ul>,
-                        ol: ({children}) => <ol className="list-decimal pl-4 mb-2">{children}</ol>,
-                        li: ({children}) => <li className="mb-1">{children}</li>,
-                        code: ({inline, children}) => 
-                          inline ? 
-                            <code className={`${isClient ? 'bg-gray-300' : 'bg-gray-700'} px-1 rounded`}>{children}</code> :
-                            <pre className={`${isClient ? 'bg-gray-200 text-gray-800' : 'bg-gray-900 text-gray-100'} p-2 rounded overflow-x-auto my-2`}><code>{children}</code></pre>,
-                        strong: ({children}) => <strong className="font-bold">{children}</strong>,
-                        em: ({children}) => <em className="italic">{children}</em>,
-                        a: ({href, children}) => <a href={href} className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer">{children}</a>,
-                        h1: ({children}) => <h1 className="text-lg font-bold mb-2">{children}</h1>,
-                        h2: ({children}) => <h2 className="text-base font-bold mb-2">{children}</h2>,
-                        h3: ({children}) => <h3 className="text-sm font-bold mb-1">{children}</h3>,
-                        blockquote: ({children}) => <blockquote className={`border-l-2 ${isClient ? 'border-gray-400' : 'border-gray-500'} pl-2 my-2`}>{children}</blockquote>
-                      }}
-                    >
-                      {msg.message}
-                    </ReactMarkdown>
-                  ) : (
-                    msg.message
-                  )}
+                  {(() => {
+                    // Detectar si es un mensaje de video enviado
+                    const videoMatch = msg.message?.match(/\[VIDEO ENVIADO: ([^\]]+)\](.*)/);
+                    if (videoMatch) {
+                      const filename = videoMatch[1];
+                      const caption = videoMatch[2]?.trim() || 'Video de avance';
+                      return (
+                        <div className="rounded-lg overflow-hidden">
+                          <video
+                            controls
+                            className="w-full max-w-sm rounded-lg"
+                            preload="metadata"
+                          >
+                            <source src={`/api/videos/file/${filename}`} type="video/mp4" />
+                            Tu navegador no soporta videos
+                          </video>
+                          {caption && (
+                            <p className="mt-2 text-xs opacity-80">{caption}</p>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    // Renderizado normal
+                    return isClient || isHumanOrBot ? (
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={{
+                          p: ({children}) => <p className="mb-2 last:mb-0">{children}</p>,
+                          ul: ({children}) => <ul className="list-disc pl-4 mb-2">{children}</ul>,
+                          ol: ({children}) => <ol className="list-decimal pl-4 mb-2">{children}</ol>,
+                          li: ({children}) => <li className="mb-1">{children}</li>,
+                          code: ({inline, children}) =>
+                            inline ?
+                              <code className={`${isClient ? 'bg-gray-300' : 'bg-gray-700'} px-1 rounded`}>{children}</code> :
+                              <pre className={`${isClient ? 'bg-gray-200 text-gray-800' : 'bg-gray-900 text-gray-100'} p-2 rounded overflow-x-auto my-2`}><code>{children}</code></pre>,
+                          strong: ({children}) => <strong className="font-bold">{children}</strong>,
+                          em: ({children}) => <em className="italic">{children}</em>,
+                          a: ({href, children}) => <a href={href} className="underline hover:opacity-80" target="_blank" rel="noopener noreferrer">{children}</a>,
+                          h1: ({children}) => <h1 className="text-lg font-bold mb-2">{children}</h1>,
+                          h2: ({children}) => <h2 className="text-base font-bold mb-2">{children}</h2>,
+                          h3: ({children}) => <h3 className="text-sm font-bold mb-1">{children}</h3>,
+                          blockquote: ({children}) => <blockquote className={`border-l-2 ${isClient ? 'border-gray-400' : 'border-gray-500'} pl-2 my-2`}>{children}</blockquote>
+                        }}
+                      >
+                        {msg.message}
+                      </ReactMarkdown>
+                    ) : (
+                      msg.message
+                    );
+                  })()}
                 </div>
                 <div className="text-xs opacity-50 mt-2">
                   {new Date(msg.timestamp).toLocaleTimeString('es-ES', {

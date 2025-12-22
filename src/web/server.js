@@ -10,6 +10,7 @@ const conversationAnalyzer = require("../services/conversationAnalyzer");
 const authService = require("../services/authService");
 const csvService = require("../services/csvService");
 const xlsxService = require("../services/xlsxService");
+const videoService = require("../services/videoService");
 const {
   requireAuth,
   requireAdmin,
@@ -584,6 +585,29 @@ class WebServer {
       },
     });
 
+    // Configurar multer para subida de videos
+    const uploadVideo = multer({
+      limits: { fileSize: 500 * 1024 * 1024 }, // Límite de 500MB para videos
+      fileFilter: (req, file, cb) => {
+        const allowedMimes = [
+          "video/mp4",
+          "video/mpeg",
+          "video/quicktime",
+          "video/x-msvideo",
+          "video/webm",
+          "video/x-matroska",
+        ];
+        const allowedExts = [".mp4", ".mpeg", ".mov", ".avi", ".webm", ".mkv"];
+        const ext = path.extname(file.originalname).toLowerCase();
+
+        if (allowedMimes.includes(file.mimetype) || allowedExts.includes(ext)) {
+          cb(null, true);
+        } else {
+          cb(new Error("Solo se permiten archivos de video (MP4, MOV, AVI, WEBM, MKV)"));
+        }
+      },
+    });
+
     // Subir archivo CSV
     this.app.post(
       "/api/csv/upload",
@@ -819,6 +843,160 @@ F-1ESTEPA 1,F-1,ESTEPA,1,PB CIM,,ERENDIRA ARACELI GARCIA CAMACHO,GACE950209BD8, 
       } catch (error) {
         console.error("Error buscando en XLSX:", error);
         res.status(500).json({ error: "Error en la búsqueda" });
+      }
+    });
+
+    // ===== ENDPOINTS DE GESTIÓN DE VIDEOS (SOLO ADMIN) =====
+
+    // Subir video (se comprime automáticamente)
+    this.app.post(
+      "/api/videos/upload",
+      requireAdmin,
+      uploadVideo.single("video"),
+      async (req, res) => {
+        try {
+          if (!req.file) {
+            return res.status(400).json({ error: "No se proporcionó video" });
+          }
+
+          const projectName = req.body.projectName || "general";
+
+          // El video se comprime en background
+          const result = await videoService.compressAndSave(
+            req.file.buffer,
+            req.file.originalname,
+            projectName
+          );
+
+          res.json(result);
+        } catch (error) {
+          console.error("Error subiendo video:", error);
+          res.status(500).json({ error: error.message });
+        }
+      }
+    );
+
+    // Listar todos los videos
+    this.app.get("/api/videos/list", requireAdmin, async (req, res) => {
+      try {
+        const videos = await videoService.listVideos();
+        res.json({ videos });
+      } catch (error) {
+        console.error("Error listando videos:", error);
+        res.status(500).json({ error: "Error obteniendo lista de videos" });
+      }
+    });
+
+    // Buscar videos por proyecto
+    this.app.get("/api/videos/search", requireAuth, async (req, res) => {
+      try {
+        const { project } = req.query;
+        if (!project) {
+          return res.status(400).json({ error: "Parámetro 'project' requerido" });
+        }
+
+        const videos = await videoService.searchByProject(project);
+        res.json({ videos });
+      } catch (error) {
+        console.error("Error buscando videos:", error);
+        res.status(500).json({ error: "Error en la búsqueda" });
+      }
+    });
+
+    // Obtener estado de la cola de procesamiento
+    this.app.get("/api/videos/queue", requireAdmin, (req, res) => {
+      const status = videoService.getQueueStatus();
+      res.json(status);
+    });
+
+    // Eliminar video
+    this.app.delete(
+      "/api/videos/delete/:filename",
+      requireAdmin,
+      async (req, res) => {
+        try {
+          const result = await videoService.deleteVideo(req.params.filename);
+          res.json(result);
+        } catch (error) {
+          console.error("Error eliminando video:", error);
+          res.status(500).json({ error: error.message });
+        }
+      }
+    );
+
+    // Descargar/servir video (para envío por WhatsApp)
+    this.app.get("/api/videos/file/:filename", requireAuth, async (req, res) => {
+      try {
+        const video = await videoService.getVideo(req.params.filename);
+
+        if (!video.exists) {
+          return res.status(404).json({ error: "Video no encontrado" });
+        }
+
+        res.sendFile(video.path);
+      } catch (error) {
+        console.error("Error obteniendo video:", error);
+        res.status(500).json({ error: error.message });
+      }
+    });
+
+    // Enviar video por WhatsApp
+    this.app.post("/api/videos/send", requireAuth, async (req, res) => {
+      try {
+        const { phone, filename, caption } = req.body;
+
+        if (!phone || !filename) {
+          return res.status(400).json({
+            error: "Se requiere 'phone' y 'filename'",
+          });
+        }
+
+        // Verificar que el bot esté conectado
+        if (!global.whatsappBot || !global.whatsappBot.sock) {
+          return res.status(503).json({
+            error: "WhatsApp bot no está conectado",
+          });
+        }
+
+        // Obtener el video
+        const video = await videoService.getVideo(filename);
+        if (!video.exists) {
+          return res.status(404).json({ error: "Video no encontrado" });
+        }
+
+        // Leer el archivo de video
+        const fs = require("fs").promises;
+        const videoBuffer = await fs.readFile(video.path);
+
+        // Formatear número de teléfono
+        const formattedPhone = phone.includes("@")
+          ? phone
+          : `${phone}@s.whatsapp.net`;
+
+        // Enviar video por WhatsApp
+        await global.whatsappBot.sock.sendMessage(formattedPhone, {
+          video: videoBuffer,
+          caption: caption || "Aquí tienes el video solicitado",
+          mimetype: "video/mp4",
+        });
+
+        // Registrar en logs
+        const userId = phone.replace("@s.whatsapp.net", "");
+        await logger.log(
+          "bot",
+          `[VIDEO ENVIADO: ${filename}] ${caption || ""}`,
+          userId
+        );
+
+        res.json({
+          success: true,
+          message: "Video enviado correctamente",
+          filename,
+          phone,
+        });
+      } catch (error) {
+        console.error("Error enviando video:", error);
+        res.status(500).json({ error: error.message });
       }
     });
 

@@ -14,6 +14,7 @@ const sessionManager = require("../services/sessionManager");
 const promptLoader = require("../services/promptLoader");
 const humanModeManager = require("../services/humanModeManager");
 const locationValidator = require("../services/locationValidator");
+const videoService = require("../services/videoService");
 
 class WhatsAppBot {
   constructor() {
@@ -160,12 +161,55 @@ class WhatsAppBot {
         const msg = m.messages[0];
         if (!msg.message) return;
 
+        // ========== LOGS DETALLADOS PARA DEBUG ==========
+        console.log("\n========== NUEVO MENSAJE ==========");
+        console.log("msg.key completo:", JSON.stringify(msg.key, null, 2));
+        console.log("msg.key.remoteJid:", msg.key.remoteJid);
+        console.log("msg.key.fromMe:", msg.key.fromMe);
+        console.log("msg.key.id:", msg.key.id);
+        console.log("msg.key.participant:", msg.key.participant);
+        console.log("msg.pushName:", msg.pushName);
+        console.log("msg.verifiedBizName:", msg.verifiedBizName);
+
+        // Información adicional del mensaje
+        if (msg.message) {
+          console.log("Tipos de mensaje disponibles:", Object.keys(msg.message));
+        }
+
+        // Si hay extendedTextMessage, puede tener info del contexto
+        if (msg.message?.extendedTextMessage?.contextInfo) {
+          console.log("contextInfo:", JSON.stringify(msg.message.extendedTextMessage.contextInfo, null, 2));
+        }
+
+        // Verificar si hay información en participant o sender
+        console.log("msg.participant:", msg.participant);
+        console.log("msg.sender (si existe):", msg.sender);
+
+        // Log del objeto msg completo (primeros niveles)
+        const msgKeys = Object.keys(msg);
+        console.log("Propiedades disponibles en msg:", msgKeys);
+
+        // Si es un LID, intentar obtener más info
+        const remoteJid = msg.key.remoteJid;
+        if (remoteJid && remoteJid.includes("@lid")) {
+          console.log("⚠️ DETECTADO LID - Buscando número real...");
+          // Intentar obtener del store si existe
+          if (this.sock.store) {
+            const contact = this.sock.store.contacts?.[remoteJid];
+            console.log("Contact from store:", contact);
+          }
+        }
+        console.log("====================================\n");
+        // ========== FIN LOGS DEBUG ==========
+
         // Log para debugging
         console.log(
           "Mensaje recibido - fromMe:",
           msg.key.fromMe,
           "remoteJid:",
-          msg.key.remoteJid
+          msg.key.remoteJid,
+          "senderPn:",
+          msg.key.senderPn
         );
 
         // Ignorar mensajes propios
@@ -175,8 +219,12 @@ class WhatsAppBot {
         }
 
         // Obtener el número del remitente
-        const from = msg.key.remoteJid;
+        // Priorizar senderPn (número real) sobre remoteJid (puede ser LID)
+        const from = msg.key.senderPn || msg.key.remoteJid;
+        const chatId = msg.key.remoteJid; // Mantener remoteJid para enviar respuestas
         const isGroup = from.endsWith("@g.us");
+
+        console.log(`📱 Número real: ${from}, Chat ID: ${chatId}`);
 
         // Solo responder a mensajes privados
         if (isGroup) return;
@@ -220,7 +268,7 @@ class WhatsAppBot {
           // Se detectó una ubicación inválida
           const rejectionMessage =
             locationValidator.getLocationRejectionMessage(userName);
-          await this.sock.sendMessage(from, { text: rejectionMessage });
+          await this.sock.sendMessage(chatId, { text: rejectionMessage });
           await logger.log("bot", rejectionMessage, userId, userName);
           await logger.log(
             "SYSTEM",
@@ -235,12 +283,12 @@ class WhatsAppBot {
         const response = await this.processMessage(
           userId,
           conversation,
-          from,
+          chatId,
           locationValidation
         );
 
         // Enviar respuesta
-        await this.sock.sendMessage(from, { text: response });
+        await this.sock.sendMessage(chatId, { text: response });
         await logger.log("bot", response, userId, userName);
       } catch (error) {
         await this.handleError(error, m.messages[0]);
@@ -307,30 +355,277 @@ class WhatsAppBot {
       return cleanResponse;
     }
 
+    // Verificar si la respuesta contiene el marcador de enviar video
+    const videoMatch = aiResponse.match(/\{\{ENVIAR_VIDEO:([^}]+)\}\}/);
+    if (videoMatch) {
+      const projectName = videoMatch[1].trim();
+      console.log(`\n🎬 ========== ENVÍO DE VIDEO (MARCADOR) ==========`);
+      console.log(`📌 Marcador detectado: {{ENVIAR_VIDEO:${projectName}}}`);
+      console.log(`👤 Usuario: ${userId}`);
+      console.log(`💬 Chat: ${chatId}`);
+
+      const cleanResponse = aiResponse
+        .replace(/\{\{ENVIAR_VIDEO:[^}]+\}\}/g, "")
+        .trim();
+
+      console.log(`📝 Respuesta limpia: ${cleanResponse.substring(0, 50)}...`);
+
+      // Agregar respuesta limpia a la sesión
+      await sessionManager.addMessage(
+        userId,
+        "assistant",
+        cleanResponse,
+        chatId
+      );
+
+      // Buscar y enviar el video en background
+      console.log(`🚀 Iniciando envío de video...`);
+      this.sendProjectVideo(chatId, userId, projectName);
+
+      return cleanResponse;
+    }
+
+    // FALLBACK: Si la IA no puso el marcador pero el usuario pidió video, detectar automáticamente
+    const videoDetection = this.detectVideoRequest(userMessage);
+    if (videoDetection && videoDetection.projectName) {
+      // Solo activar si:
+      // 1. El usuario mencionó un proyecto específico (no genérico)
+      // 2. La IA NO está pidiendo más información
+      const aiIsAskingForInfo = /\?|cu[áa]l|qu[ée] (?:proyecto|desarrollo|nombre)|d[ií]me|ind[ií]came|proporcion/i.test(aiResponse);
+      const aiMentionsVideo = /video|avance|env[íi]o|comparto|muestro/i.test(aiResponse);
+
+      // Caso 1: Petición genérica → enviar video de avance del mes actual
+      if (videoDetection.isGeneric) {
+        const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+                       'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+        const mesActual = meses[new Date().getMonth()];
+        const searchTerm = `avance ${mesActual}`;
+
+        console.log(`\n🎬 ========== ENVÍO DE VIDEO GENÉRICO ==========`);
+        console.log(`📌 Petición genérica detectada, buscando: "${searchTerm}"`);
+        console.log(`👤 Usuario: ${userId}`);
+        console.log(`💬 Chat: ${chatId}`);
+
+        // Agregar respuesta a la sesión
+        await sessionManager.addMessage(userId, "assistant", aiResponse, chatId);
+
+        // Buscar y enviar el video en background
+        console.log(`🚀 Iniciando envío de video...`);
+        this.sendProjectVideo(chatId, userId, searchTerm);
+
+        return aiResponse;
+      }
+
+      // Caso 2: Petición específica → solo enviar si la IA no está pidiendo más info
+      if (aiMentionsVideo && !aiIsAskingForInfo) {
+        console.log(`\n🎬 ========== ENVÍO DE VIDEO (AUTO-DETECTADO) ==========`);
+        console.log(`📌 Usuario pidió video, proyecto detectado: "${videoDetection.projectName}"`);
+        console.log(`📌 IA mencionó video en respuesta, enviando automáticamente`);
+        console.log(`👤 Usuario: ${userId}`);
+        console.log(`💬 Chat: ${chatId}`);
+
+        // Agregar respuesta a la sesión
+        await sessionManager.addMessage(userId, "assistant", aiResponse, chatId);
+
+        // Buscar y enviar el video en background
+        console.log(`🚀 Iniciando envío de video...`);
+        this.sendProjectVideo(chatId, userId, videoDetection.projectName);
+
+        return aiResponse;
+      } else if (aiIsAskingForInfo) {
+        console.log(`📌 La IA está pidiendo más información sobre el proyecto, no se envía video automáticamente`);
+      }
+    }
+
     // Agregar respuesta de IA a la sesión
     await sessionManager.addMessage(userId, "assistant", aiResponse, chatId);
 
     return aiResponse;
   }
 
+  /**
+   * Busca y envía un video de proyecto al cliente
+   * @param {string} chatId - ID del chat de WhatsApp
+   * @param {string} userId - ID del usuario
+   * @param {string} projectName - Nombre del proyecto/desarrollo
+   */
+  /**
+   * Detecta si el usuario está pidiendo un video y extrae el término de búsqueda
+   * @param {string} message - Mensaje del usuario
+   * @returns {object|null} - {projectName, isGeneric} o null si no pide video
+   */
+  detectVideoRequest(message) {
+    const msg = message.toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, ''); // Quitar acentos
+
+    // Patrones que indican solicitud de video
+    const videoPatterns = [
+      /(?:manda|envia|enviame|mandame|pasame|comparteme|quiero|dame|muestra|enseña).*(?:video|avance|adelanto)/i,
+      /(?:video|avance|adelanto).*(?:de|del|sobre)/i,
+      /(?:como va|como esta|como anda).*(?:obra|proyecto|desarrollo|avance)/i,
+      /(?:tienes?|hay|tienen).*video/i,
+      /video.*(?:avance|obra|proyecto|mes|diciembre|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre)/i,
+      /avance.*(?:mes|obra|diciembre|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre)/i,
+    ];
+
+    const isVideoRequest = videoPatterns.some(pattern => pattern.test(msg));
+
+    if (!isVideoRequest) {
+      return null;
+    }
+
+    // Palabras genéricas que NO son nombres de proyecto
+    const genericWords = [
+      'avance', 'avances', 'adelanto', 'adelantos', 'video', 'videos',
+      'mes', 'este', 'actual', 'ultimo', 'reciente', 'obra', 'obras',
+      'proyecto', 'proyectos', 'desarrollo', 'desarrollos', 'mi', 'mis',
+      // Meses del año
+      'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+      'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+    ];
+
+    // Palabras a ignorar (stop words)
+    const stopWords = [
+      'me', 'podrias', 'puedes', 'mandar', 'enviar', 'un', 'una', 'el', 'la', 'los', 'las',
+      'de', 'del', 'por', 'favor', 'quiero', 'ver', 'dame', 'manda', 'envia', 'enviame', 'mandame',
+      'pasame', 'comparteme', 'muestra', 'como', 'va', 'esta', 'anda', 'tienes', 'tienen', 'hay',
+      'sobre', 'con', 'ustedes', 'tengo', 'yo', 'que', 'para'
+    ];
+
+    // Limpiar el mensaje y extraer palabras
+    const words = msg
+      .replace(/[^a-z0-9\s]/gi, ' ')
+      .split(/\s+/)
+      .filter(word => word.length >= 2 && !stopWords.includes(word));
+
+    // Separar palabras específicas (posibles nombres de proyecto) de genéricas
+    const specificWords = words.filter(word => !genericWords.includes(word));
+    const hasGenericWords = words.some(word => genericWords.includes(word));
+
+    console.log(`🔍 Detección de video - Palabras: [${words.join(', ')}]`);
+    console.log(`🔍 Palabras específicas (posible proyecto): [${specificWords.join(', ')}]`);
+
+    // Si hay palabras específicas, es una petición de proyecto concreto
+    if (specificWords.length > 0) {
+      return {
+        projectName: specificWords.join(' '),
+        isGeneric: false
+      };
+    }
+
+    // Si solo hay palabras genéricas, es una petición genérica
+    if (hasGenericWords) {
+      return {
+        projectName: words.join(' '),
+        isGeneric: true
+      };
+    }
+
+    // No se detectó petición válida
+    return null;
+  }
+
+  async sendProjectVideo(chatId, userId, projectName) {
+    const fs = require("fs").promises;
+
+    try {
+      console.log(`🔍 Buscando video para proyecto: ${projectName}`);
+
+      // Buscar videos que coincidan con el nombre del proyecto
+      const videos = await videoService.searchByProject(projectName);
+
+      if (videos.length === 0) {
+        // No se encontró video, notificar al usuario
+        const noVideoMsg = `Lo siento, no tenemos un video de avance disponible para "${projectName}" en este momento. Un asesor podrá proporcionarte más información.`;
+        await this.sock.sendMessage(chatId, { text: noVideoMsg });
+        await logger.log("bot", noVideoMsg, userId);
+        await logger.log(
+          "SYSTEM",
+          `No se encontró video para proyecto: ${projectName}`
+        );
+        return;
+      }
+
+      // Tomar el video más reciente
+      const video = videos[0];
+      console.log(`📹 Video encontrado: ${video.filename} (${video.sizeFormatted})`);
+      console.log(`🚀 Enviando como video...`);
+
+      // Leer el archivo de video
+      const videoBuffer = await fs.readFile(video.path);
+
+      // Siempre intentar enviar como video primero
+      try {
+        await this.sock.sendMessage(chatId, {
+          video: videoBuffer,
+          caption: `🎬 Video de avance: ${projectName.toUpperCase()}\n📅 Actualizado: ${new Date(
+            video.modifiedAt
+          ).toLocaleDateString("es-MX")}`,
+          mimetype: "video/mp4",
+          gifPlayback: false,
+        });
+        console.log(`✅ Video enviado como VIDEO exitosamente`);
+      } catch (videoError) {
+        // Si falla como video, intentar como documento
+        console.log(`⚠️ Falló como video, intentando como documento: ${videoError.message}`);
+        await this.sock.sendMessage(chatId, {
+          document: videoBuffer,
+          fileName: `Avance_${projectName.replace(/\s+/g, '_')}.mp4`,
+          mimetype: "video/mp4",
+          caption: `🎬 Video de avance: ${projectName.toUpperCase()}\n📅 Actualizado: ${new Date(
+            video.modifiedAt
+          ).toLocaleDateString("es-MX")}`,
+        });
+        console.log(`✅ Video enviado como DOCUMENTO`);
+      }
+
+      await logger.log(
+        "bot",
+        `[VIDEO ENVIADO: ${video.filename}] Video de avance de ${projectName}`,
+        userId
+      );
+
+      console.log(`✅ Video enviado exitosamente a ${userId}`);
+    } catch (error) {
+      console.error("❌ Error enviando video:", error);
+      await logger.log(
+        "ERROR",
+        `Error enviando video de ${projectName}: ${error.message}`,
+        userId
+      );
+
+      // Notificar al usuario del error
+      try {
+        await this.sock.sendMessage(chatId, {
+          text: "Hubo un problema al enviar el video. Un asesor te contactará para compartirlo.",
+        });
+      } catch (e) {
+        console.error("Error enviando mensaje de error:", e);
+      }
+    }
+  }
+
   async handleError(error, message) {
     console.error("Error procesando mensaje:", error);
 
-    const from = message.key.remoteJid;
+    const chatId = message.key.remoteJid;
+    // Usar senderPn si está disponible para obtener el número real
+    const from = message.key.senderPn || message.key.remoteJid;
     const userId = from.replace("@s.whatsapp.net", "");
 
     let errorMessage = "Lo siento, ocurrió un error. Inténtalo de nuevo.";
 
     if (
-      error.message.includes("autenticación") ||
-      error.message.includes("API key")
+      error.message?.includes("autenticación") ||
+      error.message?.includes("API key")
     ) {
       errorMessage =
         "Error de configuración del bot. Por favor, contacta al administrador.";
     }
 
     try {
-      await this.sock.sendMessage(from, { text: errorMessage });
+      await this.sock.sendMessage(chatId, { text: errorMessage });
       logger.log("ERROR", error.message, userId);
     } catch (sendError) {
       console.error("Error enviando mensaje de error:", sendError);
